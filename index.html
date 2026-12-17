@@ -1,0 +1,405 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Snake Prank</title>
+<meta name="claude:search" content="A prank page showing a cartoon snake crawling around a dark retro grid on screen. The snake chases food emojis, grows when it eats, and you can tap anywhere to drop more food. After a few seconds a playful 'Gotcha' message fades in. Dark background, green and gold snake, works on phones and desktop.">
+
+<style>
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: #111827;
+    -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  canvas {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    display: block;
+  }
+  #overlay {
+    position: fixed;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 1.4s ease;
+    padding: 24px;
+    box-sizing: border-box;
+  }
+  #overlay.show { opacity: 1; }
+  .card {
+    max-width: 420px;
+    text-align: center;
+    padding: 26px 28px;
+    border-radius: 20px;
+    background: rgba(17, 24, 39, 0.78);
+    border: 1px solid rgba(250, 204, 21, 0.35);
+    box-shadow: 0 10px 40px rgba(0,0,0,0.5);
+    backdrop-filter: blur(4px);
+    -webkit-backdrop-filter: blur(4px);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    color: #f9fafb;
+    transform: translateY(8px);
+    transition: transform 1.4s ease;
+  }
+  #overlay.show .card { transform: translateY(0); }
+  .card h1 {
+    margin: 0 0 10px;
+    font-size: clamp(30px, 8vw, 44px);
+    color: #facc15;
+    letter-spacing: 0.5px;
+  }
+  .card p {
+    margin: 0;
+    font-size: clamp(15px, 4vw, 18px);
+    line-height: 1.5;
+    color: #e5e7eb;
+  }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="overlay">
+  <div class="card">
+    <h1>Gotcha 😂</h1>
+    <p>Relax, it's just a snake chilling on your screen. Tap anywhere to feed it!</p>
+  </div>
+</div>
+
+<script>
+(() => {
+  const canvas = document.getElementById('c');
+  const ctx = canvas.getContext('2d');
+  let W = 0, H = 0, DPR = 1;
+
+  function resize() {
+    DPR = Math.min(window.devicePixelRatio || 1, 2);
+    W = window.innerWidth;
+    H = window.innerHeight;
+    canvas.width = Math.floor(W * DPR);
+    canvas.height = Math.floor(H * DPR);
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  const FOODS = ['🍎', '🍗', '🍕', '🍩', '🍉'];
+  const MAX_SEGMENTS = 70;
+  const START_SEGMENTS = 22;
+  const SPACING = 9;           // distance between body points
+  const BASE_SPEED = 120;      // px / second
+  const MAX_FOODS = 6;
+
+  const baseR = () => Math.max(9, Math.min(15, Math.min(W, H) * 0.028));
+
+  const snake = {
+    x: W / 2,
+    y: H / 2,
+    angle: Math.random() * Math.PI * 2,
+    pts: [],
+    targetLen: START_SEGMENTS,
+    t: 0,
+    tongue: 0,
+    wobblePhase: 0
+  };
+  for (let i = 0; i < START_SEGMENTS; i++) {
+    snake.pts.push({ x: snake.x - i * SPACING, y: snake.y });
+  }
+
+  const foods = [];
+  const pops = [];
+
+  function spawnFood(x, y) {
+    const m = 40;
+    const f = {
+      x: x ?? m + Math.random() * (W - m * 2),
+      y: y ?? m + Math.random() * (H - m * 2),
+      e: FOODS[Math.floor(Math.random() * FOODS.length)],
+      born: performance.now(),
+      bob: Math.random() * 6
+    };
+    foods.push(f);
+    while (foods.length > MAX_FOODS) foods.shift();
+  }
+  spawnFood(); spawnFood();
+
+  function addInput(e) {
+    e.preventDefault();
+    const p = e.touches ? e.touches[0] : e;
+    spawnFood(p.clientX, p.clientY);
+  }
+  canvas.addEventListener('pointerdown', addInput);
+  document.getElementById('overlay').addEventListener('pointerdown', addInput);
+  window.addEventListener('pointerdown', (e) => {
+    if (e.target === document.body || e.target === document.documentElement) addInput(e);
+  });
+
+  // Overlay fade-in after ~3s
+  setTimeout(() => document.getElementById('overlay').classList.add('show'), 3000);
+
+  function angleDiff(a, b) {
+    let d = b - a;
+    while (d > Math.PI) d -= Math.PI * 2;
+    while (d < -Math.PI) d += Math.PI * 2;
+    return d;
+  }
+
+  function nearestFood() {
+    let best = null, bd = Infinity;
+    for (const f of foods) {
+      const d = Math.hypot(f.x - snake.x, f.y - snake.y);
+      if (d < bd) { bd = d; best = f; }
+    }
+    return best ? { f: best, d: bd } : null;
+  }
+
+  function update(dt) {
+    snake.t += dt;
+    snake.tongue += dt;
+
+    const target = nearestFood();
+    const r = baseR();
+    let desired = snake.angle;
+
+    if (target) {
+      desired = Math.atan2(target.f.y - snake.y, target.f.x - snake.x);
+      if (target.d < r * 1.8) {
+        // eat
+        foods.splice(foods.indexOf(target.f), 1);
+        pops.push({ x: target.f.x, y: target.f.y, t: 0, e: target.f.e });
+        snake.targetLen = Math.min(MAX_SEGMENTS, snake.targetLen + 3);
+        setTimeout(() => spawnFood(), 450);
+      }
+    } else {
+      spawnFood();
+    }
+
+    // steer smoothly toward food, with a gentle slither wobble
+    const turnRate = 3.2; // rad/s
+    const diff = angleDiff(snake.angle, desired);
+    const maxTurn = turnRate * dt;
+    snake.angle += Math.max(-maxTurn, Math.min(maxTurn, diff));
+    const wobble = Math.sin(snake.t * 6) * 1.1 * dt + Math.sin(snake.t * 2.3) * 0.4 * dt;
+    snake.angle += wobble;
+
+    // steer away from walls softly
+    const margin = 30;
+    let wx = 0, wy = 0;
+    if (snake.x < margin) wx = 1;
+    if (snake.x > W - margin) wx = -1;
+    if (snake.y < margin) wy = 1;
+    if (snake.y > H - margin) wy = -1;
+    if (wx || wy) {
+      const away = Math.atan2(wy || 0, wx || 0);
+      const d2 = angleDiff(snake.angle, away);
+      snake.angle += Math.max(-4 * dt, Math.min(4 * dt, d2));
+    }
+
+    const speed = BASE_SPEED * (1 + Math.min(0.35, snake.targetLen / 300));
+    snake.x += Math.cos(snake.angle) * speed * dt;
+    snake.y += Math.sin(snake.angle) * speed * dt;
+    snake.x = Math.max(4, Math.min(W - 4, snake.x));
+    snake.y = Math.max(4, Math.min(H - 4, snake.y));
+
+    // follow-the-leader body
+    const head = snake.pts[0];
+    head.x = snake.x; head.y = snake.y;
+    for (let i = 1; i < snake.pts.length; i++) {
+      const p = snake.pts[i], q = snake.pts[i - 1];
+      const dx = p.x - q.x, dy = p.y - q.y;
+      const d = Math.hypot(dx, dy) || 0.0001;
+      if (d > SPACING) {
+        p.x = q.x + (dx / d) * SPACING;
+        p.y = q.y + (dy / d) * SPACING;
+      }
+    }
+    // grow gradually
+    while (snake.pts.length < snake.targetLen) {
+      const last = snake.pts[snake.pts.length - 1];
+      snake.pts.push({ x: last.x, y: last.y });
+    }
+
+    for (const p of pops) p.t += dt;
+    for (let i = pops.length - 1; i >= 0; i--) if (pops[i].t > 0.6) pops.splice(i, 1);
+  }
+
+  function drawGrid() {
+    const g = Math.max(28, Math.round(Math.min(W, H) / 16));
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.07)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let x = 0; x <= W; x += g) { ctx.moveTo(x + 0.5, 0); ctx.lineTo(x + 0.5, H); }
+    for (let y = 0; y <= H; y += g) { ctx.moveTo(0, y + 0.5); ctx.lineTo(W, y + 0.5); }
+    ctx.stroke();
+  }
+
+  function drawFoods(now) {
+    const size = Math.max(26, baseR() * 2.1);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = `${size}px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif`;
+    for (const f of foods) {
+      const age = Math.min(1, (now - f.born) / 300);
+      const bob = Math.sin(now / 300 + f.bob) * 3;
+      ctx.save();
+      ctx.translate(f.x, f.y + bob);
+      ctx.scale(age, age);
+      ctx.globalAlpha = age;
+      ctx.fillText(f.e, 0, 0);
+      ctx.restore();
+    }
+    for (const p of pops) {
+      const k = p.t / 0.6;
+      ctx.save();
+      ctx.globalAlpha = 1 - k;
+      ctx.translate(p.x, p.y - k * 20);
+      ctx.scale(1 + k * 0.8, 1 + k * 0.8);
+      ctx.fillText(p.e, 0, 0);
+      ctx.restore();
+    }
+  }
+
+  function radiusAt(i, n) {
+    const r = baseR();
+    const k = i / (n - 1);
+    if (k < 0.12) return r * (0.85 + k * 1.2);       // neck
+    const tail = Math.max(0, (k - 0.55) / 0.45);      // taper
+    return Math.max(r * 0.18, r * (1 - tail * tail * 0.9));
+  }
+
+  function drawSnake() {
+    const pts = snake.pts;
+    const n = pts.length;
+    const r = baseR();
+
+    // body offset by slither (perpendicular sine along the body)
+    const pos = pts.map((p, i) => {
+      const prev = pts[Math.max(0, i - 1)];
+      const next = pts[Math.min(n - 1, i + 1)];
+      let a = Math.atan2(prev.y - next.y, prev.x - next.x);
+      const amp = i === 0 ? 0 : Math.min(i / 4, 1) * r * 0.35;
+      const off = Math.sin(snake.t * 6 - i * 0.55) * amp;
+      return { x: p.x + Math.cos(a + Math.PI / 2) * off, y: p.y + Math.sin(a + Math.PI / 2) * off, a };
+    });
+
+    // dark outline pass then body pass
+    for (let pass = 0; pass < 2; pass++) {
+      for (let i = n - 1; i >= 0; i--) {
+        const rr = radiusAt(i, n) + (pass === 0 ? 2.2 : 0);
+        let fill;
+        if (pass === 0) fill = '#052e16';
+        else {
+          const stripe = Math.floor(i / 3) % 4 === 0;
+          fill = stripe ? '#facc15' : (i % 2 ? '#22c55e' : '#16a34a');
+        }
+        ctx.fillStyle = fill;
+        ctx.beginPath();
+        ctx.arc(pos[i].x, pos[i].y, rr, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // belly highlight
+    ctx.fillStyle = 'rgba(190, 242, 100, 0.25)';
+    for (let i = 2; i < n - 4; i += 2) {
+      ctx.beginPath();
+      ctx.arc(pos[i].x, pos[i].y, radiusAt(i, n) * 0.35, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // head
+    const h = pos[0];
+    const ha = snake.angle;
+    ctx.save();
+    ctx.translate(snake.x, snake.y);
+    ctx.rotate(ha);
+
+    // tongue (flicks periodically)
+    const cycle = snake.tongue % 1.2;
+    if (cycle < 0.4) {
+      const ext = Math.sin((cycle / 0.4) * Math.PI);
+      const len = r * (1.1 + ext * 1.2);
+      const fork = r * 0.45 * ext;
+      ctx.strokeStyle = '#ef4444';
+      ctx.lineWidth = Math.max(1.5, r * 0.14);
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(r * 1.15, 0);
+      ctx.lineTo(r * 1.15 + len, 0);
+      ctx.moveTo(r * 1.15 + len, 0);
+      ctx.lineTo(r * 1.15 + len + fork, -fork * 0.8);
+      ctx.moveTo(r * 1.15 + len, 0);
+      ctx.lineTo(r * 1.15 + len + fork, fork * 0.8);
+      ctx.stroke();
+    }
+
+    // head oval
+    ctx.fillStyle = '#052e16';
+    ctx.beginPath();
+    ctx.ellipse(r * 0.3, 0, r * 1.35 + 2, r * 1.05 + 2, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#22c55e';
+    ctx.beginPath();
+    ctx.ellipse(r * 0.3, 0, r * 1.35, r * 1.05, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // head stripe
+    ctx.fillStyle = '#facc15';
+    ctx.beginPath();
+    ctx.ellipse(r * 0.0, 0, r * 0.28, r * 0.6, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // eyes
+    for (const s of [-1, 1]) {
+      ctx.fillStyle = '#fde047';
+      ctx.beginPath();
+      ctx.arc(r * 0.75, s * r * 0.55, r * 0.34, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#052e16';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.fillStyle = '#111827';
+      ctx.beginPath();
+      ctx.arc(r * 0.82, s * r * 0.55, r * 0.17, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // nostrils
+    ctx.fillStyle = '#052e16';
+    for (const s of [-1, 1]) {
+      ctx.beginPath();
+      ctx.arc(r * 1.4, s * r * 0.25, r * 0.07, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  let last = performance.now();
+  function frame(now) {
+    const dt = Math.min(0.05, (now - last) / 1000);
+    last = now;
+    update(dt);
+
+    ctx.fillStyle = '#111827';
+    ctx.fillRect(0, 0, W, H);
+    drawGrid();
+    drawFoods(now);
+    drawSnake();
+
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
